@@ -15,6 +15,10 @@ public class Account {
     @Column(name = "vault_password_hash") private String vaultPasswordHash;
     @Column(name = "chat_price", nullable = false) private java.math.BigDecimal chatPrice = new java.math.BigDecimal("25.00");
 
+    @Column(name = "payment_enabled", nullable = false) private boolean paymentEnabled = false;
+    public boolean isPaymentEnabled(){return paymentEnabled;}
+    public void setPaymentEnabled(boolean enabled){paymentEnabled=enabled;}
+
     protected Account() {}
 
     private Account(UUID id, String displayName, String inviteCode, String authSubject, Instant createdAt) {
