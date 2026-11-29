@@ -17,6 +17,33 @@ public class ChatApplicationService {
     @Transactional public Optional<VisitorView> lookupVisitor(String browserToken,String authSubject){requireBrowserToken(browserToken);return visitors.findByBrowserTokenHash(tokens.hash(browserToken)).map(v->{linkVisitor(v,authSubject);return toVisitor(v);});}
     @Transactional public VisitorView upsertVisitor(String browserToken,String name,List<MultipartFile> files,boolean replaceImages,String authSubject){requireBrowserToken(browserToken);validateName(name);validateImages(files);String tokenHash=tokens.hash(browserToken);VisitorProfile visitor=visitors.findByBrowserTokenHash(tokenHash).orElseGet(()->new VisitorProfile(tokenHash,name.trim()));visitor.rename(name.trim());linkVisitor(visitor,authSubject);visitor=visitors.save(visitor);if(replaceImages)images.deleteByVisitorId(visitor.getId());if(files!=null)for(MultipartFile file:files){if(file==null||file.isEmpty())continue;String key=storage.store(file);images.save(new VisitorImage(visitor.getId(),key,file.getOriginalFilename(),file.getContentType()));}return toVisitor(visitor);}
     @Transactional public StartView startConversation(String inviteCode,String browserToken){requireBrowserToken(browserToken);if(inviteCode==null||inviteCode.isBlank())throw new BusinessRuleException("Invite code is required");var owner=accounts.findByInviteCode(inviteCode).orElseThrow(()->new ResourceNotFoundException("Invite link not found"));if(owner.isPaymentEnabled())throw new BusinessRuleException("Paid chats are not yet available. The owner must disable payment to accept chats.");var visitor=visitors.findByBrowserTokenHash(tokens.hash(browserToken)).orElseThrow(()->new BusinessRuleException("Complete your profile first"));var conversation=conversations.save(new Conversation(owner.getId(),visitor.getId()));for(VisitorImage photo:images.findByVisitorId(visitor.getId())){messages.save(new ChatMessage(conversation.getId(),SenderType.VISITOR,"[photo] /api/images/"+photo.getStorageKey()));}return new StartView(conversation.getId(),toVisitor(visitor),owner.getDisplayName());}
+    @Transactional(readOnly=true) public boolean canAccessConversation(UUID conversationId, String browserToken, String authSubject) {
+        var conversation=conversations.findById(conversationId).orElseThrow(()->new ResourceNotFoundException("Conversation not found"));
+        if(authSubject!=null&&!authSubject.isBlank()) {
+            var account=accounts.findByAuthSubject(authSubject);
+            if(account.isPresent() && (account.get().getId().equals(conversation.getOwnerId()) ||
+                visitors.findById(conversation.getVisitorId()).map(v->account.get().getId().equals(v.getAccountId())).orElse(false)))return true;
+        }
+        return browserToken!=null&&!browserToken.isBlank() &&
+            visitors.findByBrowserTokenHash(tokens.hash(browserToken))
+                .map(v->v.getId().equals(conversation.getVisitorId())).orElse(false);
+    }
+    @Transactional public MessageView registerTemporaryMedia(UUID conversationId, SenderType sender, String browserToken, String authSubject, String pathname, String name, String type) {
+        if(!canAccessConversation(conversationId,browserToken,authSubject))throw new BusinessRuleException("Not a participant in this conversation");
+        var conversation=conversations.findById(conversationId).orElseThrow(()->new ResourceNotFoundException("Conversation not found"));
+        boolean owner=authSubject!=null&&accounts.findByAuthSubject(authSubject).map(a->a.getId().equals(conversation.getOwnerId())).orElse(false);
+        if(sender!=(owner?SenderType.OWNER:SenderType.VISITOR))throw new BusinessRuleException("Sender role mismatch");
+        if(pathname==null||!pathname.matches("chat-media/[0-9a-fA-F-]{36}/[0-9a-fA-F-]{36}"))throw new BusinessRuleException("Invalid media path");
+        if(!pathname.startsWith("chat-media/"+conversationId+"/"))throw new BusinessRuleException("Media belongs to a different conversation");
+        if(type==null||!java.util.Set.of("image/jpeg","image/png","image/webp","image/gif","video/mp4","video/webm","video/quicktime").contains(type))throw new BusinessRuleException("Unsupported media type");
+        String safeName=Optional.ofNullable(name).orElse("Media").replace("|","_").replace("\\r","_").replace("\\n","_");
+        if(safeName.length()>120)safeName=safeName.substring(0,120);
+        return toMessage(messages.save(new ChatMessage(conversationId,sender,"[temporary-media] "+pathname+"|"+safeName+"|"+type)));
+    }
+    @Transactional(readOnly=true) public boolean isRegisteredTemporaryMedia(UUID conversationId,String pathname) {
+        return messages.findByConversationIdOrderByCreatedAtAsc(conversationId).stream()
+            .anyMatch(m->m.getBody().startsWith("[temporary-media] "+pathname+"|"));
+    }
     @Transactional public MessageView sendAttachment(UUID conversationId,SenderType sender,MultipartFile file) {
         if(conversationId==null||sender==null)throw new BusinessRuleException("Conversation and sender are required");
         conversations.findById(conversationId).orElseThrow(()->new ResourceNotFoundException("Conversation not found"));
