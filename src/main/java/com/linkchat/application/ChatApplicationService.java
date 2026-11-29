@@ -21,7 +21,7 @@ public class ChatApplicationService {
         if(conversationId==null||sender==null)throw new BusinessRuleException("Conversation and sender are required");
         conversations.findById(conversationId).orElseThrow(()->new ResourceNotFoundException("Conversation not found"));
         String key=storage.storeAttachment(file);
-        String name=Optional.ofNullable(file.getOriginalFilename()).orElse("Attachment").replaceAll("[\\\\|\\\\r\\\\n]","_");
+        String name=Optional.ofNullable(file.getOriginalFilename()).orElse("Attachment").replace("|","_").replace("\\r","_").replace("\\n","_");
         if(name.length()>120)name=name.substring(0,120);
         String type=file.getContentType();
         return toMessage(messages.save(new ChatMessage(conversationId,sender,"[file] /api/attachments/"+key+"|"+name+"|"+type)));
