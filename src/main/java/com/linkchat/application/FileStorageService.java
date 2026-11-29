@@ -34,6 +34,21 @@ public class FileStorageService {
         }
     }
 
+    public String storeAttachment(MultipartFile file) {
+        if (file == null || file.isEmpty()) throw new BusinessRuleException("Choose a file");
+        if (file.getSize() > 10L * 1024 * 1024) throw new BusinessRuleException("Files must be 10 MB or smaller");
+        String type = file.getContentType();
+        if (type == null || !type.matches("image/(jpeg|png|webp|gif)|application/pdf|text/plain"))
+            throw new BusinessRuleException("Supported files: images, PDF and text");
+        String key = UUID.randomUUID().toString();
+        try {
+            jdbc.update("INSERT INTO image_blob (storage_key, content_type, image_data) VALUES (?, ?, ?)",key,type,file.getBytes());
+            return key;
+        } catch (IOException | DataAccessException exception) {
+            throw new StorageException("Unable to store attachment", exception);
+        }
+    }
+
     public StoredImage load(String key) {
         if (key == null || !key.matches("[a-fA-F0-9-]{36}"))
             throw new BusinessRuleException("Invalid image key");

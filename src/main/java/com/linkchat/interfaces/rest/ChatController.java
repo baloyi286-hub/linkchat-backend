@@ -13,6 +13,8 @@ import org.slf4j.LoggerFactory;
 import org.springframework.core.io.ByteArrayResource;
 import org.springframework.core.io.Resource;
 import org.springframework.http.MediaType;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.ContentDisposition;
 import org.springframework.http.MediaTypeFactory;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -108,6 +110,22 @@ public class ChatController {
     @GetMapping("/owners/{inviteCode}/conversations")
     public Object inbox(@PathVariable String inviteCode) {
         return app.inbox(inviteCode);
+    }
+
+    @PostMapping(value="/conversations/{id}/attachments",consumes=MediaType.MULTIPART_FORM_DATA_VALUE)
+    public Object sendAttachment(@PathVariable UUID id,@RequestParam String senderType,@RequestPart("file") MultipartFile file){
+        return app.sendAttachment(id,parseSenderType(senderType),file);
+    }
+
+    @GetMapping("/attachments/{key}")
+    public ResponseEntity<Resource> attachment(@PathVariable String key){
+        var stored=storage.load(key);
+        boolean image=stored.contentType().startsWith("image/");
+        return ResponseEntity.ok()
+            .header(HttpHeaders.CONTENT_DISPOSITION,(image?"inline":"attachment")+"; filename=\"linkchat-file\"")
+            .header("X-Content-Type-Options","nosniff")
+            .contentType(MediaType.parseMediaType(stored.contentType()))
+            .body(new ByteArrayResource(stored.bytes()));
     }
 
     @GetMapping("/images/{key}")
