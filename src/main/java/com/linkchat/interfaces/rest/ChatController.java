@@ -97,6 +97,27 @@ public class ChatController {
         return app.startConversation(code, request.browserToken());
     }
 
+    public record TemporaryMediaRequest(String senderType,String browserToken,String pathname,String name,String contentType) {}
+    @PostMapping("/conversations/{id}/media/access")
+    public ResponseEntity<?> mediaAccess(@PathVariable UUID id,
+            @RequestBody Map<String,String> body,@AuthenticationPrincipal Jwt jwt) {
+        boolean allowed=app.canAccessConversation(id,body.get("browserToken"),jwt==null?null:jwt.getSubject());
+        return allowed?ResponseEntity.ok(Map.of("allowed",true)):ResponseEntity.status(403).body(Map.of("allowed",false));
+    }
+    @PostMapping("/conversations/{id}/media/registered")
+    public ResponseEntity<?> mediaRegistered(@PathVariable UUID id,@RequestBody Map<String,String> body,
+            @AuthenticationPrincipal Jwt jwt) {
+        if(!app.canAccessConversation(id,body.get("browserToken"),jwt==null?null:jwt.getSubject()))
+            return ResponseEntity.status(403).build();
+        return ResponseEntity.ok(Map.of("registered",app.isRegisteredTemporaryMedia(id,body.get("pathname"))));
+    }
+    @PostMapping("/conversations/{id}/media")
+    public Object registerMedia(@PathVariable UUID id,@RequestBody TemporaryMediaRequest request,
+            @AuthenticationPrincipal Jwt jwt) {
+        return app.registerTemporaryMedia(id,parseSenderType(request.senderType()),request.browserToken(),
+            jwt==null?null:jwt.getSubject(),request.pathname(),request.name(),request.contentType());
+    }
+
     @GetMapping("/conversations/{id}/messages")
     public Object history(@PathVariable UUID id) {
         return app.history(id);
