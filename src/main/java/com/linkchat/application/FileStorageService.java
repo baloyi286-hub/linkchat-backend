@@ -36,7 +36,7 @@ public class FileStorageService {
 
     public String storeAttachment(MultipartFile file) {
         if (file == null || file.isEmpty()) throw new BusinessRuleException("Choose a file");
-        if (file.getSize() > 10L * 1024 * 1024) throw new BusinessRuleException("Files must be 10 MB or smaller");
+        if (file.getSize() > (file.getContentType() != null && file.getContentType().startsWith("image/") ? 20L : 10L) * 1024 * 1024) throw new BusinessRuleException("Photos must be 20 MB or smaller; other files must be 10 MB or smaller");
         String type = file.getContentType();
         if (type == null || !type.matches("image/(jpeg|png|webp|gif)|application/pdf|text/plain"))
             throw new BusinessRuleException("Supported files: images, PDF and text");
