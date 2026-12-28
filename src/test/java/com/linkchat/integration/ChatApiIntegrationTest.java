@@ -42,7 +42,7 @@ class ChatApiIntegrationTest {
     @Autowired JsonMapper jsonMapper;
 
     @Test
-    void sameVisitorCanCreateTwoIndependentConversationsFromSameInvite() throws Exception {
+    void sameVisitorResumesSameConversationFromSameInvite() throws Exception {
         String token = "integration-browser-token";
 
         mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart("/api/visitors/profile")
@@ -55,6 +55,12 @@ class ChatApiIntegrationTest {
                 .andExpect(jsonPath("$.displayName").value("Integration Visitor"));
 
         String requestBody = jsonMapper.writeValueAsString(new BrowserTokenRequest(token));
+
+        mockMvc.perform(post("/api/invites/demo/conversations/resume")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(requestBody))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.found").value(false));
 
         String firstBody = mockMvc.perform(post("/api/invites/demo/conversations")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -72,8 +78,19 @@ class ChatApiIntegrationTest {
         JsonNode second = jsonMapper.readTree(secondBody);
 
         assertThat(first.get("conversationId").asText())
-                .isNotEqualTo(second.get("conversationId").asText());
+                .isEqualTo(second.get("conversationId").asText());
         assertThat(second.at("/visitor/displayName").asText()).isEqualTo("Integration Visitor");
+        mockMvc.perform(post("/api/invites/demo/conversations/resume")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(requestBody))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.found").value(true))
+                .andExpect(jsonPath("$.conversation.conversationId").value(first.get("conversationId").asText()));
+        mockMvc.perform(post("/api/invites/demo/conversations/resume")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(jsonMapper.writeValueAsString(new BrowserTokenRequest("different-browser-token"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.found").value(false));
     }
 
     @Test

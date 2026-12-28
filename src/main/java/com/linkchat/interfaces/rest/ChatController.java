@@ -92,6 +92,15 @@ public class ChatController {
         notifications.registerVisitor(request.browserToken(), request.installationId());
     }
 
+    @PostMapping("/invites/{code}/conversations/resume")
+    public ResponseEntity<?> resume(@PathVariable String code, @Valid @RequestBody TokenRequest request,
+            @AuthenticationPrincipal Jwt jwt) {
+        Object result = app.resumeConversation(code, request.browserToken(), jwt == null ? null : jwt.getSubject())
+                .<Object>map(conversation -> Map.of("found", true, "conversation", conversation))
+                .orElse(Map.of("found", false));
+        return ResponseEntity.ok().cacheControl(org.springframework.http.CacheControl.noStore()).body(result);
+    }
+
     @PostMapping("/invites/{code}/conversations")
     public Object start(@PathVariable String code, @Valid @RequestBody StartRequest request) {
         return app.startConversation(code, request.browserToken());
