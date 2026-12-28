@@ -83,25 +83,60 @@ class ChatApplicationServiceTest {
     }
 
     @Test
-    void startConversationCreatesFreshConversationForEveryCall() {
-        Account owner = org.mockito.Mockito.mock(Account.class);
-        UUID ownerId = UUID.randomUUID();
+    void sameVisitorAndOwnerReuseConversationEvenAfterPaymentEnabled() {
+        Account owner = Account.create("Owner","demo");
         VisitorProfile visitor = new VisitorProfile("hash", "Visitor");
-
-        when(owner.getId()).thenReturn(ownerId);
-        when(owner.getDisplayName()).thenReturn("Owner");
+        Conversation saved = new Conversation(owner.getId(),visitor.getId());
         when(accounts.findByInviteCode("demo")).thenReturn(Optional.of(owner));
         when(tokens.hash("token")).thenReturn("hash");
+        when(visitors.findByBrowserTokenHashForUpdate("hash")).thenReturn(Optional.of(visitor));
         when(visitors.findByBrowserTokenHash("hash")).thenReturn(Optional.of(visitor));
+        when(conversations.findFirstByOwnerIdAndVisitorIdOrderByCreatedAtDescIdDesc(owner.getId(),visitor.getId()))
+                .thenReturn(Optional.empty(),Optional.of(saved));
         when(images.findByVisitorId(visitor.getId())).thenReturn(List.of());
-        when(conversations.save(any(Conversation.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        when(conversations.save(any(Conversation.class))).thenReturn(saved);
 
         var first = service.startConversation("demo", "token");
+        owner.setPaymentEnabled(true);
         var second = service.startConversation("demo", "token");
+        var resumed = service.resumeConversation("demo","token",null);
 
-        assertThat(first.conversationId()).isNotEqualTo(second.conversationId());
+        assertThat(first.conversationId()).isEqualTo(second.conversationId());
+        assertThat(resumed.orElseThrow().conversationId()).isEqualTo(first.conversationId());
         assertThat(first.visitor().displayName()).isEqualTo("Visitor");
-        verify(conversations, org.mockito.Mockito.times(2)).save(any(Conversation.class));
+        verify(conversations).save(any(Conversation.class));
+        verify(messages, never()).save(any());
+    }
+
+    @Test
+    void resumeReturnsEmptyForUnknownBrowserOrDifferentOwner() {
+        Account owner = Account.create("Owner","demo");
+        VisitorProfile visitor = new VisitorProfile("hash", "Visitor");
+        when(accounts.findByInviteCode("demo")).thenReturn(Optional.of(owner));
+        when(tokens.hash("unknown")).thenReturn("unknown-hash");
+        when(visitors.findByBrowserTokenHash("unknown-hash")).thenReturn(Optional.empty());
+        when(tokens.hash("token")).thenReturn("hash");
+        when(visitors.findByBrowserTokenHash("hash")).thenReturn(Optional.of(visitor));
+        when(conversations.findFirstByOwnerIdAndVisitorIdOrderByCreatedAtDescIdDesc(owner.getId(),visitor.getId()))
+                .thenReturn(Optional.empty());
+
+        assertThat(service.resumeConversation("demo","unknown",null)).isEmpty();
+        assertThat(service.resumeConversation("demo","token",null)).isEmpty();
+        verify(conversations, never()).save(any());
+    }
+
+    @Test
+    void newConversationStillRequiresPaymentWhenEnabled() {
+        Account owner = Account.create("Owner","demo");
+        owner.setPaymentEnabled(true);
+        VisitorProfile visitor = new VisitorProfile("hash", "Visitor");
+        when(accounts.findByInviteCode("demo")).thenReturn(Optional.of(owner));
+        when(tokens.hash("token")).thenReturn("hash");
+        when(visitors.findByBrowserTokenHashForUpdate("hash")).thenReturn(Optional.of(visitor));
+        when(conversations.findFirstByOwnerIdAndVisitorIdOrderByCreatedAtDescIdDesc(owner.getId(),visitor.getId()))
+                .thenReturn(Optional.empty());
+        assertThatThrownBy(() -> service.startConversation("demo","token")).isInstanceOf(BusinessRuleException.class);
+        verify(conversations, never()).save(any());
     }
 
     @Test

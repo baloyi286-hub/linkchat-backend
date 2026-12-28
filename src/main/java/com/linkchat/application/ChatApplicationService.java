@@ -16,7 +16,35 @@ public class ChatApplicationService {
     public record VisitorView(UUID id,String displayName,List<String> imageUrls){} public record StartView(UUID conversationId,VisitorView visitor,String ownerName){} public record MessageView(UUID id,String senderType,String body,String createdAt){}
     @Transactional public Optional<VisitorView> lookupVisitor(String browserToken,String authSubject){requireBrowserToken(browserToken);return visitors.findByBrowserTokenHash(tokens.hash(browserToken)).map(v->{linkVisitor(v,authSubject);return toVisitor(v);});}
     @Transactional public VisitorView upsertVisitor(String browserToken,String name,List<MultipartFile> files,boolean replaceImages,String authSubject){requireBrowserToken(browserToken);validateName(name);validateImages(files);String tokenHash=tokens.hash(browserToken);VisitorProfile visitor=visitors.findByBrowserTokenHash(tokenHash).orElseGet(()->new VisitorProfile(tokenHash,name.trim()));visitor.rename(name.trim());linkVisitor(visitor,authSubject);visitor=visitors.save(visitor);if(replaceImages)images.deleteByVisitorId(visitor.getId());if(files!=null)for(MultipartFile file:files){if(file==null||file.isEmpty())continue;String key=storage.store(file);images.save(new VisitorImage(visitor.getId(),key,file.getOriginalFilename(),file.getContentType()));}return toVisitor(visitor);}
-    @Transactional public StartView startConversation(String inviteCode,String browserToken){requireBrowserToken(browserToken);if(inviteCode==null||inviteCode.isBlank())throw new BusinessRuleException("Invite code is required");var owner=accounts.findByInviteCode(inviteCode).orElseThrow(()->new ResourceNotFoundException("Invite link not found"));if(owner.isPaymentEnabled())throw new BusinessRuleException("Paid chats are not yet available. The owner must disable payment to accept chats.");var visitor=visitors.findByBrowserTokenHash(tokens.hash(browserToken)).orElseThrow(()->new BusinessRuleException("Complete your profile first"));var conversation=conversations.save(new Conversation(owner.getId(),visitor.getId()));for(VisitorImage photo:images.findByVisitorId(visitor.getId())){messages.save(new ChatMessage(conversation.getId(),SenderType.VISITOR,"[photo] /api/images/"+photo.getStorageKey()));}return new StartView(conversation.getId(),toVisitor(visitor),owner.getDisplayName());}
+    @Transactional public Optional<StartView> resumeConversation(String inviteCode,String browserToken,String authSubject){
+        requireBrowserToken(browserToken);
+        var owner=ownerForInvite(inviteCode);
+        return visitors.findByBrowserTokenHash(tokens.hash(browserToken)).flatMap(visitor ->
+            conversations.findFirstByOwnerIdAndVisitorIdOrderByCreatedAtDescIdDesc(owner.getId(),visitor.getId())
+                .map(conversation -> {
+                    linkVisitor(visitor,authSubject);
+                    return new StartView(conversation.getId(),toVisitor(visitor),owner.getDisplayName());
+                }));
+    }
+    @Transactional public StartView startConversation(String inviteCode,String browserToken){
+        requireBrowserToken(browserToken);
+        var owner=ownerForInvite(inviteCode);
+        // Serialize starts from this visitor so concurrent tabs cannot create duplicate conversations.
+        var visitor=visitors.findByBrowserTokenHashForUpdate(tokens.hash(browserToken))
+            .orElseThrow(()->new BusinessRuleException("Complete your profile first"));
+        var existing=conversations.findFirstByOwnerIdAndVisitorIdOrderByCreatedAtDescIdDesc(owner.getId(),visitor.getId());
+        if(existing.isPresent())return new StartView(existing.get().getId(),toVisitor(visitor),owner.getDisplayName());
+        if(owner.isPaymentEnabled())throw new BusinessRuleException("Paid chats are not yet available. The owner must disable payment to accept chats.");
+        var conversation=conversations.save(new Conversation(owner.getId(),visitor.getId()));
+        for(VisitorImage photo:images.findByVisitorId(visitor.getId())){
+            messages.save(new ChatMessage(conversation.getId(),SenderType.VISITOR,"[photo] /api/images/"+photo.getStorageKey()));
+        }
+        return new StartView(conversation.getId(),toVisitor(visitor),owner.getDisplayName());
+    }
+    private Account ownerForInvite(String inviteCode){
+        if(inviteCode==null||inviteCode.isBlank())throw new BusinessRuleException("Invite code is required");
+        return accounts.findByInviteCode(inviteCode).orElseThrow(()->new ResourceNotFoundException("Invite link not found"));
+    }
     @Transactional(readOnly=true) public boolean canAccessConversation(UUID conversationId, String browserToken, String authSubject) {
         var conversation=conversations.findById(conversationId).orElseThrow(()->new ResourceNotFoundException("Conversation not found"));
         if(authSubject!=null&&!authSubject.isBlank()) {
