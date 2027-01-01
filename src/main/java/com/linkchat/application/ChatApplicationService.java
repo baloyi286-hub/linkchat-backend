@@ -11,8 +11,8 @@ import java.util.*;
 @Service
 public class ChatApplicationService {
     private static final Logger log=LoggerFactory.getLogger(ChatApplicationService.class); private static final int MAX_IMAGES=4;
-    private final AccountRepository accounts; private final VisitorProfileRepository visitors; private final VisitorImageRepository images; private final ConversationRepository conversations; private final ChatMessageRepository messages; private final TokenService tokens; private final FileStorageService storage;
-    public ChatApplicationService(AccountRepository accounts,VisitorProfileRepository visitors,VisitorImageRepository images,ConversationRepository conversations,ChatMessageRepository messages,TokenService tokens,FileStorageService storage){this.accounts=accounts;this.visitors=visitors;this.images=images;this.conversations=conversations;this.messages=messages;this.tokens=tokens;this.storage=storage;}
+    private final AccountRepository accounts; private final VisitorProfileRepository visitors; private final VisitorImageRepository images; private final ConversationRepository conversations; private final ChatMessageRepository messages; private final TokenService tokens; private final FileStorageService storage; private final PaymentServiceClient payments;
+    public ChatApplicationService(AccountRepository accounts,VisitorProfileRepository visitors,VisitorImageRepository images,ConversationRepository conversations,ChatMessageRepository messages,TokenService tokens,FileStorageService storage,PaymentServiceClient payments){this.accounts=accounts;this.visitors=visitors;this.images=images;this.conversations=conversations;this.messages=messages;this.tokens=tokens;this.storage=storage;this.payments=payments;}
     public record VisitorView(UUID id,String displayName,List<String> imageUrls){} public record StartView(UUID conversationId,VisitorView visitor,String ownerName){} public record MessageView(UUID id,String senderType,String body,String createdAt){}
     @Transactional public Optional<VisitorView> lookupVisitor(String browserToken,String authSubject){requireBrowserToken(browserToken);return visitors.findByBrowserTokenHash(tokens.hash(browserToken)).map(v->{linkVisitor(v,authSubject);return toVisitor(v);});}
     @Transactional public VisitorView upsertVisitor(String browserToken,String name,List<MultipartFile> files,boolean replaceImages,String authSubject){requireBrowserToken(browserToken);validateName(name);validateImages(files);String tokenHash=tokens.hash(browserToken);VisitorProfile visitor=visitors.findByBrowserTokenHash(tokenHash).orElseGet(()->new VisitorProfile(tokenHash,name.trim()));visitor.rename(name.trim());linkVisitor(visitor,authSubject);visitor=visitors.save(visitor);if(replaceImages)images.deleteByVisitorId(visitor.getId());if(files!=null)for(MultipartFile file:files){if(file==null||file.isEmpty())continue;String key=storage.store(file);images.save(new VisitorImage(visitor.getId(),key,file.getOriginalFilename(),file.getContentType()));}return toVisitor(visitor);}
@@ -34,12 +34,23 @@ public class ChatApplicationService {
             .orElseThrow(()->new BusinessRuleException("Complete your profile first"));
         var existing=conversations.findFirstByOwnerIdAndVisitorIdOrderByCreatedAtDescIdDesc(owner.getId(),visitor.getId());
         if(existing.isPresent())return new StartView(existing.get().getId(),toVisitor(visitor),owner.getDisplayName());
-        if(owner.isPaymentEnabled())throw new BusinessRuleException("Paid chats are not yet available. The owner must disable payment to accept chats.");
+        if(owner.isPaymentEnabled()&&!payments.isPaid(owner.getId(),visitor.getId()))throw new BusinessRuleException("Confirm payment before starting this chat.");
         var conversation=conversations.save(new Conversation(owner.getId(),visitor.getId()));
         for(VisitorImage photo:images.findByVisitorId(visitor.getId())){
             messages.save(new ChatMessage(conversation.getId(),SenderType.VISITOR,"[photo] /api/images/"+photo.getStorageKey()));
         }
         return new StartView(conversation.getId(),toVisitor(visitor),owner.getDisplayName());
+    }
+    @Transactional(readOnly=true) public PaymentServiceClient.Result checkout(String inviteCode,String browserToken,String email){
+        requireBrowserToken(browserToken);
+        if(email==null||email.isBlank()||email.length()>254)throw new BusinessRuleException("Enter a valid email address.");
+        var owner=ownerForInvite(inviteCode);
+        var visitor=visitors.findByBrowserTokenHash(tokens.hash(browserToken))
+            .orElseThrow(()->new BusinessRuleException("Complete your profile first"));
+        if(conversations.findFirstByOwnerIdAndVisitorIdOrderByCreatedAtDescIdDesc(owner.getId(),visitor.getId()).isPresent())
+            return new PaymentServiceClient.Result(true,null,null,0,null);
+        if(!owner.isPaymentEnabled())return new PaymentServiceClient.Result(true,null,null,0,null);
+        return payments.checkout(owner.getId(),visitor.getId(),owner.getChatPrice(),email.trim(),inviteCode);
     }
     private Account ownerForInvite(String inviteCode){
         if(inviteCode==null||inviteCode.isBlank())throw new BusinessRuleException("Invite code is required");
