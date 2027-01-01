@@ -40,12 +40,13 @@ class ChatApplicationServiceTest {
     @Mock ChatMessageRepository messages;
     @Mock TokenService tokens;
     @Mock FileStorageService storage;
+    @Mock PaymentServiceClient payments;
 
     private ChatApplicationService service;
 
     @BeforeEach
     void setUp() {
-        service = new ChatApplicationService(accounts, visitors, images, conversations, messages, tokens, storage);
+        service = new ChatApplicationService(accounts, visitors, images, conversations, messages, tokens, storage, payments);
     }
 
     @Test
@@ -137,6 +138,22 @@ class ChatApplicationServiceTest {
                 .thenReturn(Optional.empty());
         assertThatThrownBy(() -> service.startConversation("demo","token")).isInstanceOf(BusinessRuleException.class);
         verify(conversations, never()).save(any());
+    }
+
+    @Test
+    void verifiedPaymentAllowsPaidChat() {
+        Account owner=Account.create("Owner","demo");
+        owner.setPaymentEnabled(true);
+        VisitorProfile visitor=new VisitorProfile("hash","Visitor");
+        when(accounts.findByInviteCode("demo")).thenReturn(Optional.of(owner));
+        when(tokens.hash("token")).thenReturn("hash");
+        when(visitors.findByBrowserTokenHashForUpdate("hash")).thenReturn(Optional.of(visitor));
+        when(conversations.findFirstByOwnerIdAndVisitorIdOrderByCreatedAtDescIdDesc(owner.getId(),visitor.getId())).thenReturn(Optional.empty());
+        when(payments.isPaid(owner.getId(),visitor.getId())).thenReturn(true);
+        when(conversations.save(any(Conversation.class))).thenAnswer(invocation->invocation.getArgument(0));
+        when(images.findByVisitorId(visitor.getId())).thenReturn(List.of());
+        assertThat(service.startConversation("demo","token").conversationId()).isNotNull();
+        verify(conversations).save(any(Conversation.class));
     }
 
     @Test
