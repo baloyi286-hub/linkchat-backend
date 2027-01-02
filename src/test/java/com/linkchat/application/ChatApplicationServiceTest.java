@@ -41,6 +41,7 @@ class ChatApplicationServiceTest {
     @Mock TokenService tokens;
     @Mock FileStorageService storage;
 
+    @Mock PaymentClient payments;
     private ChatApplicationService service;
 
     @BeforeEach
@@ -137,6 +138,26 @@ class ChatApplicationServiceTest {
                 .thenReturn(Optional.empty());
         assertThatThrownBy(() -> service.startConversation("demo","token")).isInstanceOf(BusinessRuleException.class);
         verify(conversations, never()).save(any());
+    }
+
+    @Test
+    void verifiedPaymentUnlocksConversationForTheSameVisitorAndOwner() {
+        Account owner=Account.create("Owner","demo");
+        owner.setPaymentEnabled(true);
+        var visitor=new VisitorProfile("hash","Visitor");
+        var conversation=new Conversation(owner.getId(),visitor.getId());
+        service.configurePayments(payments);
+        when(accounts.findByInviteCode("demo")).thenReturn(Optional.of(owner));
+        when(tokens.hash("token")).thenReturn("hash");
+        when(visitors.findByBrowserTokenHashForUpdate("hash")).thenReturn(Optional.of(visitor));
+        when(conversations.findFirstByOwnerIdAndVisitorIdOrderByCreatedAtDescIdDesc(owner.getId(),visitor.getId())).thenReturn(Optional.empty());
+        when(payments.enabled()).thenReturn(true);
+        when(payments.paid(owner.getId(),visitor.getId())).thenReturn(false,true);
+        when(conversations.save(any(Conversation.class))).thenReturn(conversation);
+        when(images.findByVisitorId(visitor.getId())).thenReturn(List.of());
+        assertThatThrownBy(()->service.startConversation("demo","token")).isInstanceOf(BusinessRuleException.class);
+        assertThat(service.startConversation("demo","token").conversationId()).isEqualTo(conversation.getId());
+        verify(conversations).save(any(Conversation.class));
     }
 
     @Test

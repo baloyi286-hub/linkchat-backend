@@ -13,6 +13,21 @@ public class ChatApplicationService {
     private static final Logger log=LoggerFactory.getLogger(ChatApplicationService.class); private static final int MAX_IMAGES=4;
     private final AccountRepository accounts; private final VisitorProfileRepository visitors; private final VisitorImageRepository images; private final ConversationRepository conversations; private final ChatMessageRepository messages; private final TokenService tokens; private final FileStorageService storage;
     public ChatApplicationService(AccountRepository accounts,VisitorProfileRepository visitors,VisitorImageRepository images,ConversationRepository conversations,ChatMessageRepository messages,TokenService tokens,FileStorageService storage){this.accounts=accounts;this.visitors=visitors;this.images=images;this.conversations=conversations;this.messages=messages;this.tokens=tokens;this.storage=storage;}
+    private PaymentClient payments;
+    @org.springframework.beans.factory.annotation.Autowired
+    void configurePayments(PaymentClient payments){this.payments=payments;}
+    @Transactional(readOnly=true) public PaymentClient.Result checkout(String inviteCode,String browserToken,String email){
+        requireBrowserToken(browserToken);
+        var owner=ownerForInvite(inviteCode);
+        if(!owner.isPaymentEnabled())throw new BusinessRuleException("This chat does not require payment");
+        if(payments==null||!payments.enabled())throw new BusinessRuleException("Test payments are not enabled yet");
+        var visitor=visitors.findByBrowserTokenHash(tokens.hash(browserToken))
+            .orElseThrow(()->new BusinessRuleException("Complete your profile first"));
+        if(conversations.findFirstByOwnerIdAndVisitorIdOrderByCreatedAtDescIdDesc(owner.getId(),visitor.getId()).isPresent())
+            throw new BusinessRuleException("Conversation already exists. Reopen the invite to resume.");
+        if(email==null||email.isBlank()||email.length()>254)throw new BusinessRuleException("A valid email is required for payment");
+        return payments.checkout(owner.getId(),visitor.getId(),owner.getChatPrice().movePointRight(2).longValueExact(),email.trim(),inviteCode);
+    }
     public record VisitorView(UUID id,String displayName,List<String> imageUrls){} public record StartView(UUID conversationId,VisitorView visitor,String ownerName){} public record MessageView(UUID id,String senderType,String body,String createdAt){}
     @Transactional public Optional<VisitorView> lookupVisitor(String browserToken,String authSubject){requireBrowserToken(browserToken);return visitors.findByBrowserTokenHash(tokens.hash(browserToken)).map(v->{linkVisitor(v,authSubject);return toVisitor(v);});}
     @Transactional public VisitorView upsertVisitor(String browserToken,String name,List<MultipartFile> files,boolean replaceImages,String authSubject){requireBrowserToken(browserToken);validateName(name);validateImages(files);String tokenHash=tokens.hash(browserToken);VisitorProfile visitor=visitors.findByBrowserTokenHash(tokenHash).orElseGet(()->new VisitorProfile(tokenHash,name.trim()));visitor.rename(name.trim());linkVisitor(visitor,authSubject);visitor=visitors.save(visitor);if(replaceImages)images.deleteByVisitorId(visitor.getId());if(files!=null)for(MultipartFile file:files){if(file==null||file.isEmpty())continue;String key=storage.store(file);images.save(new VisitorImage(visitor.getId(),key,file.getOriginalFilename(),file.getContentType()));}return toVisitor(visitor);}
@@ -34,7 +49,7 @@ public class ChatApplicationService {
             .orElseThrow(()->new BusinessRuleException("Complete your profile first"));
         var existing=conversations.findFirstByOwnerIdAndVisitorIdOrderByCreatedAtDescIdDesc(owner.getId(),visitor.getId());
         if(existing.isPresent())return new StartView(existing.get().getId(),toVisitor(visitor),owner.getDisplayName());
-        if(owner.isPaymentEnabled())throw new BusinessRuleException("Paid chats are not yet available. The owner must disable payment to accept chats.");
+        if(owner.isPaymentEnabled()&&(payments==null||!payments.enabled()||!payments.paid(owner.getId(),visitor.getId())))throw new BusinessRuleException("Payment must be verified before this chat can start.");
         var conversation=conversations.save(new Conversation(owner.getId(),visitor.getId()));
         for(VisitorImage photo:images.findByVisitorId(visitor.getId())){
             messages.save(new ChatMessage(conversation.getId(),SenderType.VISITOR,"[photo] /api/images/"+photo.getStorageKey()));

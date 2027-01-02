@@ -101,6 +101,11 @@ public class ChatController {
         return ResponseEntity.ok().cacheControl(org.springframework.http.CacheControl.noStore()).body(result);
     }
 
+    public record CheckoutRequest(@NotBlank String browserToken,@NotBlank @jakarta.validation.constraints.Email String email){}
+    @PostMapping("/invites/{code}/payments/checkout")
+    public ResponseEntity<?> checkout(@PathVariable String code,@Valid @RequestBody CheckoutRequest request){
+        return ResponseEntity.ok().cacheControl(org.springframework.http.CacheControl.noStore()).body(app.checkout(code,request.browserToken(),request.email()));
+    }
     @PostMapping("/invites/{code}/conversations")
     public Object start(@PathVariable String code, @Valid @RequestBody StartRequest request) {
         return app.startConversation(code, request.browserToken());
