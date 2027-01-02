@@ -114,6 +114,27 @@ class ChatApiIntegrationTest {
                 .andExpect(jsonPath("$.validationErrors.browserToken").value("browserToken is required"));
     }
 
+    @Test
+    void browserMultipartPaymentSettingsSaveAndReload() throws Exception {
+        var auth = org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt()
+                .jwt(j -> j.subject("payment-settings-test"));
+        mockMvc.perform(post("/api/invites")
+                        .with(auth)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"displayName\":\"Payment settings test owner\"}"))
+                .andExpect(status().isCreated());
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart("/api/me/profile")
+                        .with(auth)
+                        .param("chatPrice", "25")
+                        .param("paymentEnabled", "true"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.chatPrice").value(25))
+                .andExpect(jsonPath("$.paymentEnabled").value(true));
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/api/me/profile").with(auth))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.paymentEnabled").value(true));
+    }
+
     private record BrowserTokenRequest(String browserToken) {
     }
 }
